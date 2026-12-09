@@ -59,6 +59,7 @@ object MirrorTest {
     private var udp: DatagramSocket? = null
     private var ackSock: DatagramSocket? = null
     private val tcpExec = Executors.newSingleThreadScheduledExecutor()
+    private var rollingTask: java.util.concurrent.ScheduledFuture<*>? = null
     private var rolling = 0
     private var packetNo = 0
     private var tcpOk = 0
@@ -120,6 +121,8 @@ object MirrorTest {
         streaming = false
         main.postDelayed({
             running = false
+            rollingTask?.cancel(false); rollingTask = null
+            main.removeCallbacksAndMessages(null)
             try { server?.close() } catch (_: Exception) {}
             try { udp?.close() } catch (_: Exception) {}
             try { ackSock?.close() } catch (_: Exception) {}
@@ -157,7 +160,8 @@ object MirrorTest {
         } catch (e: Exception) { log("UDP setup failed: ${e.message}") }
 
         // 3. Rolling heartbeat every second; after 4 s ask for the mirrored map (0xAA).
-        tcpExec.scheduleAtFixedRate({ if (running) sendRolling(n) }, 0, 1000, TimeUnit.MILLISECONDS)
+        rollingTask?.cancel(false)
+        rollingTask = tcpExec.scheduleAtFixedRate({ if (running && network == n) sendRolling(n) }, 0, 1000, TimeUnit.MILLISECONDS)
         main.postDelayed({
             if (!running) return@postDelayed
             navStatus = MirrorProtocol.NAV_MIRROR_ON

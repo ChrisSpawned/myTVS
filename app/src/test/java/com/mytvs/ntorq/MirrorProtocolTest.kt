@@ -15,8 +15,8 @@ class MirrorProtocolTest {
 
     @Test fun rollingPacketWithoutNavStatus() {
         val pkt = MirrorProtocol.rollingPacket(0x0102, 7, null)
-        // data = 02 01 00 05 54 56 53 01 02 → sum = 0x10A → ck 0x0A
-        assertEquals("5A 5A 00 16 00 04 0A 00 07 00 00 02 01 00 05 54 56 53 01 02 5B 5B", hex(pkt))
+        // data = 02 01 00 05 54 56 53 01 02 → sum = 0x108 → ck 0x08
+        assertEquals("5A 5A 00 16 00 04 08 00 07 00 00 02 01 00 05 54 56 53 01 02 5B 5B", hex(pkt))
         assertEquals(pkt.size, ((pkt[2].toInt() and 0xFF) shl 8) or (pkt[3].toInt() and 0xFF))
     }
 

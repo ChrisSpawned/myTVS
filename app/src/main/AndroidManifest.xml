@@ -20,6 +20,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- Route (OpenStreetMap / OSRM) and place search (Nominatim) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Live map experiment: join the cluster's own Wi-Fi -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- Keep the scooter link alive while Google Maps is in front -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

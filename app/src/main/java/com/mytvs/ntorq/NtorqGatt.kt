@@ -45,6 +45,10 @@ class NtorqGatt(
     private val main = Handler(Looper.getMainLooper())
     private var gatt: BluetoothGatt? = null
     private var device: BluetoothDevice? = null
+    @Volatile var lastFrame29: ByteArray? = null
+        private set
+    /** Bluetooth name of the connected cluster (also its Wi-Fi network name). */
+    val deviceName: String? get() = device?.let { safeName(it) }
     private var wantConnected = false
     private var writeChar: BluetoothGattCharacteristic? = null
     private var mtu = 23
@@ -502,6 +506,8 @@ class NtorqGatt(
             isLive = true
             // Road speed (frame 0x10 byte 0) drives the distance-to-turn countdown.
             if (frame.id == 0x10) speedKmh = frame.u(0)
+            // Frame 0x29 carries the cluster's Wi-Fi password (used by TVS's map mirroring).
+            if (frame.id == 0x29) lastFrame29 = frame.payload
             main.post { listener?.onFrame(frame, hex) }
         } else {
             FrameLog.add("RX?", hex)

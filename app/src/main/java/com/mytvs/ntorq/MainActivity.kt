@@ -379,6 +379,7 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
         devBox.addView(devRow("Export log" to ::onExportClicked, "Google API key" to {
             keyBox.setText(GoogleApi.apiKey); keyCard.visibility = View.VISIBLE
         }), lp(8))
+        devBox.addView(devRow("Live map test" to { toggleMirrorTest() }), lp(8))
         col.addView(devBox)
 
         return ScrollView(this).apply {
@@ -603,6 +604,21 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
         if (GoogleApi.apiKey.isBlank()) toast("No Google API key: using Google Maps' own distances")
         if (gatt == null) toast("Tip: connect to the scooter to see turns on the cluster")
         refresh()
+    }
+
+    // ---------------------------------------------------------------- live map experiment
+
+    private fun toggleMirrorTest() {
+        if (MirrorTest.running) { MirrorTest.stop("stopped by rider"); return }
+        val g = gatt
+        val ssid = g?.deviceName
+        val f29 = g?.lastFrame29
+        if (g == null || ssid == null) { toast("Connect to the scooter first"); return }
+        if (f29 == null) { toast("Waiting for the cluster's Wi-Fi details — try again in a few seconds"); return }
+        val pwd = MirrorProtocol.wifiPassword(f29)
+        MirrorTest.onStatus = { status(it) }
+        MirrorTest.start(this, ssid, pwd)
+        toast("Live map test started — watch the cluster")
     }
 
     // ---------------------------------------------------------------- connect

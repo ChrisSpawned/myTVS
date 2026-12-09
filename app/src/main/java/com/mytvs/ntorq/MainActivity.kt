@@ -617,7 +617,23 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
         if (f29 == null) { toast("Waiting for the cluster's Wi-Fi details — try again in a few seconds"); return }
         val pwd = MirrorProtocol.wifiPassword(f29)
         MirrorTest.onStatus = { status(it) }
-        MirrorTest.start(this, ssid, pwd)
+        // Variant: open the cluster's own navigation screen over Bluetooth first, so the
+        // "show map" signal arrives while nav is active (as on TVS's map-mirroring bikes).
+        val ownNav = !NavBridge.isActive
+        val t0 = System.currentTimeMillis()
+        if (ownNav) {
+            FrameLog.add("MIRROR", "opening cluster nav screen over BLE first (STRAIGHT 100 m)")
+            g.navStart()
+            val keep = object : Runnable {
+                override fun run() {
+                    if (!MirrorTest.running && System.currentTimeMillis() - t0 > 15000) { g.navStop(); FrameLog.add("MIRROR", "closed cluster nav screen"); return }
+                    g.navPushControl("MAP TEST", 100, 5, 1000, MapsParser.picto(Maneuver.STRAIGHT, 0))
+                    main.postDelayed(this, 1000)
+                }
+            }
+            main.postDelayed(keep, 4300)
+        }
+        main.postDelayed({ MirrorTest.start(this, ssid, pwd) }, if (ownNav) 6000 else 0)
         toast("Live map test started — watch the cluster")
     }
 

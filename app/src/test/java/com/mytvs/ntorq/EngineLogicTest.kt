@@ -25,11 +25,11 @@ class EngineLogicTest {
     }
 
     @Test fun tripRecording() {
-        val t = TripBuilder(0, 5600, restingVolt = 12.7)
+        val t = TripBuilder(0, 560.0, restingVolt = 12.7)
         var now = 0L
         repeat(600) { now += 1000; t.add(now, 1.0, 36.0, 4000.0, 1.2, 70.0 + it / 60.0, 13.9) }   // 10 min at 36 km/h
         repeat(60) { now += 1000; t.add(now, 1.0, 0.0, 1700.0, 0.26, 80.0, 13.8) }               // 1 min idle
-        val trip = t.build(now, 5606)
+        val trip = t.build(now, 566.0)
         assertEquals(6.0, trip.km, 1e-6)
         assertEquals(0.2 + 0.26 / 60, trip.rawLitres, 1e-6)
         assertEquals(600.0, trip.movingS, 1e-9); assertEquals(60.0, trip.idleS, 1e-9)

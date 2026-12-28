@@ -270,7 +270,7 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
         }
         val n = History.trips.size
         if (n > 0) engineLine.text = engineLine.text.toString() + "\n$n ride${if (n > 1) "s" else ""} recorded" +
-            (History.odoKm?.let { " · odometer %,d km".format(it) } ?: "")
+            (History.odoKm?.let { " · odometer %,.1f km".format(it) } ?: "")
     }
 
     // ---------------------------------------------------------------- OBD test

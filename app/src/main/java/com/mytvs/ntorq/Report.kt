@@ -98,7 +98,7 @@ object Report {
         p.kv("VIN", ObdLink.vin ?: "not read yet (connect with the engine on)")
         p.kv("Engine software", ObdLink.calId ?: "—")
         p.kv("Engine computer", ObdLink.ecuName ?: "—")
-        p.kv("Odometer", History.odoKm?.let { "%,d km (from the cluster)".format(it) } ?: "—")
+        p.kv("Odometer", History.odoKm?.let { "%,.1f km (from the cluster)".format(it) } ?: "—")
 
         // Health now
         p.heading("Engine health")

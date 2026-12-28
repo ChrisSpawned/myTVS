@@ -324,7 +324,7 @@ class EngineActivity : AppCompatActivity() {
             c.addView(text(14f, fg, false, "Top speed  %.0f km/h".format(s.maxSpeed) + (s.maxOil?.let { "   ·   hottest oil  %.0f °C".format(it) } ?: "")), lp(4))
             HistoryMath.batteryNote(s)?.let { c.addView(text(14f, fg, false, it), lp(4)) }
         }
-        History.odoKm?.let { c.addView(text(13f, muted, false, "Odometer %,d km (from the cluster)".format(it)), lp(10)) }
+        History.odoKm?.let { c.addView(text(13f, muted, false, "Odometer %,.1f km (from the cluster)".format(it)), lp(10)) }
         body.addView(c, lp(12))
 
         val f = cardBox()

@@ -10,7 +10,7 @@ data class Trip(
     val km: Double, val rawLitres: Double, val movingS: Double, val idleS: Double,
     val maxSpeed: Double, val maxRpm: Double, val maxOilC: Double?,
     val restingVolt: Double?, val minRunVolt: Double?, val maxRunVolt: Double?,
-    val odoStart: Int?, val odoEnd: Int?,
+    val odoStart: Double?, val odoEnd: Double?,
 ) {
     val durationS get() = (endMs - startMs) / 1000.0
     fun kmPerLitre(): Double? = if (km < 0.5 || rawLitres < 0.01) null else km / rawLitres
@@ -21,7 +21,7 @@ data class Trip(
 data class FaultEvent(val code: String, val firstMs: Long, val lastMs: Long, val pending: Boolean)
 
 /** Builds a Trip from samples (pure, unit-tested). */
-class TripBuilder(val startMs: Long, val odoStart: Int?, restingVolt: Double? = null) {
+class TripBuilder(val startMs: Long, val odoStart: Double?, restingVolt: Double? = null) {
     var km = 0.0; private set
     var rawLitres = 0.0; private set
     private var movingS = 0.0; private var idleS = 0.0
@@ -43,7 +43,7 @@ class TripBuilder(val startMs: Long, val odoStart: Int?, restingVolt: Double? = 
         maxSpeed = maxOf(maxSpeed, speed); maxRpm = maxOf(maxRpm, rpm)
     }
 
-    fun build(endMs: Long, odoEnd: Int?) = Trip(startMs, endMs, km, rawLitres, movingS, idleS, maxSpeed, maxRpm, maxOil,
+    fun build(endMs: Long, odoEnd: Double?) = Trip(startMs, endMs, km, rawLitres, movingS, idleS, maxSpeed, maxRpm, maxOil,
         resting, minRun, maxRun, odoStart, odoEnd)
 
     /** Worth keeping? (ignore a few seconds of ignition-on in the garage) */
@@ -86,7 +86,8 @@ object History {
     private lateinit var app: Context
     var trips: List<Trip> = emptyList(); private set
     var faults: List<FaultEvent> = emptyList(); private set
-    @Volatile var odoKm: Int? = null; private set
+    @Volatile var odoKm: Double? = null; private set
+    private var odoTenths = -1
 
     fun init(ctx: Context) {
         if (::app.isInitialized) return
@@ -94,7 +95,8 @@ object History {
         val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         trips = arr(p.getString("trips", "[]")).mapNotNull { o -> runCatching { tripFrom(o) }.getOrNull() }
         faults = arr(p.getString("faults", "[]")).map { FaultEvent(it.getString("c"), it.getLong("f"), it.getLong("l"), it.optBoolean("p")) }
-        odoKm = p.getInt("odo", -1).takeIf { it > 0 }
+        odoTenths = p.getInt("odo10", -1)          // "odo" (v0.27.0) wrongly held tenths as km
+        odoKm = odoTenths.takeIf { it > 0 }?.let { it / 10.0 }
     }
 
     private fun arr(s: String?): List<JSONObject> = try {
@@ -102,11 +104,10 @@ object History {
     } catch (_: Exception) { emptyList() }
 
     private fun d(o: JSONObject, k: String): Double? = if (o.has(k) && !o.isNull(k)) o.getDouble(k) else null
-    private fun i(o: JSONObject, k: String): Int? = if (o.has(k) && !o.isNull(k)) o.getInt(k) else null
 
     private fun tripFrom(o: JSONObject) = Trip(o.getLong("s"), o.getLong("e"), o.getDouble("km"), o.getDouble("l"),
         o.getDouble("mv"), o.getDouble("id"), o.getDouble("vs"), o.getDouble("vr"), d(o, "oil"),
-        d(o, "vrest"), d(o, "vmin"), d(o, "vmax"), i(o, "o1"), i(o, "o2"))
+        d(o, "vrest"), d(o, "vmin"), d(o, "vmax"), d(o, "o1"), d(o, "o2"))
 
     private fun tripJson(t: Trip) = JSONObject().put("s", t.startMs).put("e", t.endMs).put("km", t.km).put("l", t.rawLitres)
         .put("mv", t.movingS).put("id", t.idleS).put("vs", t.maxSpeed).put("vr", t.maxRpm)
@@ -120,14 +121,15 @@ object History {
         val t = JSONArray(); trips.forEach { t.put(tripJson(it)) }
         val f = JSONArray(); faults.forEach { f.put(JSONObject().put("c", it.code).put("f", it.firstMs).put("l", it.lastMs).put("p", it.pending)) }
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("trips", t.toString()).putString("faults", f.toString()).putInt("odo", odoKm ?: -1).apply()
+            .putString("trips", t.toString()).putString("faults", f.toString()).putInt("odo10", odoTenths).apply()
     }
 
-    /** Odometer from the cluster (whole km). */
-    fun onOdometer(km: Int) {
-        if (km <= 0 || km == odoKm) return
-        odoKm = km
-        if (::app.isInitialized && km % 5 == 0) save()
+    /** Odometer from the cluster, in tenths of a km (frame 0x10 bytes 2–3). */
+    fun onOdometer(tenths: Int) {
+        if (tenths <= 0 || tenths == odoTenths) return
+        odoTenths = tenths
+        odoKm = tenths / 10.0
+        if (::app.isInitialized && tenths % 10 == 0) save()
     }
 
     @Synchronized

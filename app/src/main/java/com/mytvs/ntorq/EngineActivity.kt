@@ -150,20 +150,21 @@ class EngineActivity : AppCompatActivity() {
             0x0E to f(0x0E, "%.0f"), 0x06 to f(0x06, "%+.0f"), 0x14 to f(0x14, "%.2f"),
         )
         shown.forEach { (p, s) -> tileValues[p]?.text = s }
+        // Always kmpl: live while moving; when standing, this ride's average (or the overall average).
         val k = ObdLink.kmPerLitre
-        kmplView?.text = when {
-            st != ObdLink.State.LIVE -> "—"
-            k != null -> "%.0f".format(k)
-            else -> "%.2f".format(ObdLink.litresPerHour)
+        val rideAvg = ObdLink.tripKmPerLitre
+        val allAvg = HistoryMath.summary(History.trips).kmPerLitre
+        val (num, note) = when {
+            st == ObdLink.State.LIVE && k != null -> k to "kmpl now (estimate)"
+            rideAvg != null -> rideAvg to "kmpl · this ride's average (estimate)"
+            allAvg != null -> allAvg to "kmpl · average of all rides (estimate)"
+            else -> null to if (st == ObdLink.State.LIVE) "kmpl · shows once you start riding" else "kmpl · waiting for engine data"
         }
-        kmplSub?.text = when {
-            st != ObdLink.State.LIVE -> "km/l · waiting for engine data"
-            k != null -> "km/l now (estimate)"
-            else -> "litres/hour while standing (estimate)"
-        }
+        kmplView?.text = num?.let { "%.0f".format(it) } ?: "—"
+        kmplSub?.text = note
         tripView?.text = if (ObdLink.current == null) "This ride starts when the engine runs" else
             "This ride  %.1f km · %.2f L · %s".format(ObdLink.tripKm, ObdLink.tripLitres,
-                ObdLink.tripKmPerLitre?.let { "%.0f km/l avg".format(it) } ?: "— km/l avg")
+                ObdLink.tripKmPerLitre?.let { "%.0f kmpl avg".format(it) } ?: "— kmpl avg")
         sparks.forEach { it.invalidate() }
     }
 
@@ -208,7 +209,7 @@ class EngineActivity : AppCompatActivity() {
 
         val g = cardBox()
         g.addView(label("Last 2 minutes"))
-        listOf(Triple("RPM", ObdLink.rpmHist, accent), Triple("Speed km/h", ObdLink.speedHist, fg), Triple("km/l", ObdLink.kmplHist, amber))
+        listOf(Triple("RPM", ObdLink.rpmHist, accent), Triple("Speed km/h", ObdLink.speedHist, fg), Triple("kmpl", ObdLink.kmplHist, amber))
             .forEach { (n, s, c) ->
                 g.addView(text(12f, muted, false, n), lp(10))
                 val sp = Spark(this, s, c); sparks.add(sp)
@@ -320,7 +321,7 @@ class EngineActivity : AppCompatActivity() {
         else {
             c.addView(text(22f, fg, true, "%,.0f km · %d rides".format(s.km, s.trips)), lp(4))
             c.addView(text(13f, muted, false, "since ${df.format(Date(all.first().startMs))} · %.1f h riding".format(s.hours)), lp(2))
-            s.kmPerLitre?.let { c.addView(text(14f, fg, false, "Estimated mileage  %.0f km/l".format(it)), lp(10)) }
+            s.kmPerLitre?.let { c.addView(text(14f, fg, false, "Estimated mileage  %.0f kmpl".format(it)), lp(10)) }
             c.addView(text(14f, fg, false, "Top speed  %.0f km/h".format(s.maxSpeed) + (s.maxOil?.let { "   ·   hottest oil  %.0f °C".format(it) } ?: "")), lp(4))
             HistoryMath.batteryNote(s)?.let { c.addView(text(14f, fg, false, it), lp(4)) }
         }
@@ -342,7 +343,7 @@ class EngineActivity : AppCompatActivity() {
         all.takeLast(30).reversed().forEach { x ->
             t.addView(text(14f, fg, true, tf.format(Date(x.startMs))), lp(10))
             t.addView(text(13f, muted, false, listOfNotNull("%.1f km".format(x.km), "%.0f min".format(x.durationS / 60),
-                x.avgMovingKmh()?.let { "%.0f km/h avg".format(it) }, x.kmPerLitre()?.let { "%.0f km/l est.".format(it) },
+                x.avgMovingKmh()?.let { "%.0f km/h avg".format(it) }, x.kmPerLitre()?.let { "%.0f kmpl est.".format(it) },
                 x.maxOilC?.let { "oil %.0f °C".format(it) }).joinToString(" · ")))
         }
         body.addView(t, lp(12))

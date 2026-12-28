@@ -139,7 +139,7 @@ object Report {
                 val s = HistoryMath.summary(list)
                 p.line(name, p.bold)
                 p.kv("Trips", "%d · %.0f km · %.1f h".format(s.trips, s.km, s.hours))
-                p.kv("Estimated mileage", s.kmPerLitre?.let { "%.0f km/l (estimate)".format(it) } ?: "—")
+                p.kv("Estimated mileage", s.kmPerLitre?.let { "%.0f kmpl (estimate)".format(it) } ?: "—")
                 p.kv("Top speed", "%.0f km/h".format(s.maxSpeed))
                 s.maxOil?.let { p.kv("Hottest engine oil", "%.0f °C".format(it)) }
             }
@@ -148,7 +148,7 @@ object Report {
 
             p.heading("Recent trips")
             val w = listOf(110f, 60f, 60f, 70f, 80f, 80f)
-            p.row(listOf("Date", "Distance", "Time", "Avg speed", "Est. km/l", "Max oil temp"), w, p.small)
+            p.row(listOf("Date", "Distance", "Time", "Avg speed", "Est. kmpl", "Max oil temp"), w, p.small)
             all.takeLast(25).reversed().forEach { t ->
                 p.row(listOf(SimpleDateFormat("d MMM, h:mm a", Locale.getDefault()).format(Date(t.startMs)),
                     "%.1f km".format(t.km), "%.0f min".format(t.durationS / 60),

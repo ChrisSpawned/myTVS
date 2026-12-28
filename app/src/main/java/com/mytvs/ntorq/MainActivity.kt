@@ -258,7 +258,7 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
                 }
                 if (ObdLink.mil) engineTitle.setTextColor(Color.parseColor("#FF6B6B"))
                 engineLine.text = listOfNotNull(
-                    ObdLink.kmPerLitre?.let { "%.0f km/l now".format(it) },
+                    ObdLink.kmPerLitre?.let { "%.0f kmpl now".format(it) },
                     v[0x42]?.let { "battery %.1f V".format(it) },
                     if (ObdLink.current != null) "ride %.1f km".format(ObdLink.tripKm) else null,
                 ).joinToString("  ·  ")

@@ -140,8 +140,9 @@ object ObdLink {
                 set(State.RETRYING, if (fails > 2) "Plugged in and ignition on?" else "")
             } finally {
                 closeQuietly()
-                finishTrip()
             }
+            // A short adapter drop doesn't end the ride; 90 s without engine data does.
+            current?.let { if (System.currentTimeMillis() - it.lastEngineOnMs > 90_000) finishTrip() }
             // Back off: quick retries first, then every 20 s (the adapter is powered by the scooter).
             sleep(if (fails < 3) 4000L else 20000L)
         }
@@ -226,18 +227,57 @@ object ObdLink {
     private val FAST = listOf(0x0C, 0x0D, 0x11, 0x0B, 0x0F, 0x06)
     private val SLOW = listOf(0x5C, 0x42, 0x04, 0x0E, 0x14, 0x45, 0x1F, 0x33)
 
+    private var timeouts = 0
+
+    /**
+     * One request that tolerates a missed answer: the adapter is brought back to its
+     * prompt and the link kept. Only several misses in a row drop the connection.
+     */
+    private fun ask(c: String, timeoutMs: Long = 1500): String? = try {
+        cmd(c, timeoutMs).also { timeouts = 0 }
+    } catch (e: java.io.IOException) {
+        if (e.message?.startsWith("timeout") != true) throw e
+        timeouts++
+        log("no answer to $c (${timeouts}×) — resyncing adapter")
+        resync()
+        if (timeouts >= 4) throw e
+        null
+    }
+
+    /** Interrupt a stuck request and wait for the ">" prompt again. */
+    private fun resync() {
+        val o = out ?: return; val i = inp ?: return
+        try {
+            o.write("\r".toByteArray()); o.flush()
+            val end = System.currentTimeMillis() + 1500
+            while (System.currentTimeMillis() < end) {
+                if (i.available() > 0) { if (i.read() == '>'.code) break } else Thread.sleep(5)
+            }
+            Thread.sleep(50)
+            while (i.available() > 0) i.read()
+        } catch (_: Exception) {}
+    }
+
     private fun read(pids: List<Int>) {
         val want = pids.filter { it in supported }
         if (want.isEmpty()) return
         if (multi) {
-            for (group in want.chunked(6)) {
-                val r = cmd("01" + group.joinToString("") { "%02X".format(it) })
+            for (group in ObdProtocol.singleFrameGroups(want)) {
+                val r = ask("01" + group.joinToString("") { "%02X".format(it) }) ?: run {
+                    if (group.size > 1) { multi = false; log("multi-PID request unanswered — switching to single requests") }
+                    null
+                }
+                if (r == null) { if (!multi) readSingle(group); continue }
                 val got = ObdProtocol.multiPid(r, group)
-                if (got.isEmpty() && group.size > 1) { multi = false; log("multi-PID answers empty — switching to single requests"); read(group); continue }
+                if (got.isEmpty() && group.size > 1) { multi = false; log("multi-PID answers empty — switching to single requests"); readSingle(group); continue }
                 got.forEach { (p, d) -> ObdProtocol.PIDS[p]?.decode?.invoke(d)?.let { values[p] = it } }
             }
-        } else for (p in want) {
-            val d = ObdProtocol.pidData(cmd("01%02X".format(p)), 1, p) ?: continue
+        } else readSingle(want)
+    }
+
+    private fun readSingle(pids: List<Int>) {
+        for (p in pids) {
+            val d = ObdProtocol.pidData(ask("01%02X".format(p)) ?: continue, 1, p) ?: continue
             ObdProtocol.PIDS[p]?.decode?.invoke(d)?.let { values[p] = it }
         }
     }
@@ -246,6 +286,7 @@ object ObdLink {
         var n = 0
         var lastScan = System.currentTimeMillis()
         lastSampleAt = 0L
+        timeouts = 0
         while (wanted) {
             read(FAST)
             if (n % 8 == 0) read(SLOW)

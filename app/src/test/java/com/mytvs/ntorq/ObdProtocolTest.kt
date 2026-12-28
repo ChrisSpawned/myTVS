@@ -65,4 +65,10 @@ class ObdProtocolTest {
         assertEquals(true to 2, ObdProtocol.milStatus(listOf(0x82, 0x07, 0x65, 0x00)))
         assertNull(ObdProtocol.milStatus(null))
     }
+
+    @Test fun multiPidGroupsFitOneCanFrame() {
+        val g = ObdProtocol.singleFrameGroups(listOf(0x0C, 0x0D, 0x11, 0x0B, 0x0F, 0x06))
+        assertEquals(listOf(listOf(0x0C, 0x0D), listOf(0x11, 0x0B, 0x0F), listOf(0x06)), g)
+        for (grp in g) assertTrue(1 + grp.sumOf { 1 + ObdProtocol.PID_LEN[it]!! } <= 7)
+    }
 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.mytvs.ntorq"
         minSdk = 26
         targetSdk = 34
-        versionCode = 37
-        versionName = "0.27.0"
+        versionCode = 38
+        versionName = "0.27.1"
     }
 
     // Fixed debug key (committed on purpose — it only signs this personal app) so every CI

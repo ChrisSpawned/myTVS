@@ -131,6 +131,22 @@ object ObdProtocol {
         0x4E to 2, 0x51 to 1, 0x5C to 1, 0x5D to 2, 0x5E to 2,
     )
 
+    /**
+     * Splits PIDs into requests whose answer fits one CAN frame (7 bytes: 0x41 + pid/data pairs),
+     * because cheap ELM327 clones and some ECUs drop multi-frame multi-PID answers.
+     */
+    fun singleFrameGroups(pids: List<Int>): List<List<Int>> {
+        val out = ArrayList<List<Int>>()
+        var cur = ArrayList<Int>(); var used = 1
+        for (p in pids) {
+            val need = 1 + (PID_LEN[p] ?: 4)
+            if (cur.isNotEmpty() && used + need > 7) { out.add(cur); cur = ArrayList(); used = 1 }
+            cur.add(p); used += need
+        }
+        if (cur.isNotEmpty()) out.add(cur)
+        return out
+    }
+
     /** Answer to a multi-PID request like 010C0D11 → PID → data bytes. */
     fun multiPid(raw: String, asked: List<Int>): Map<Int, List<Int>> {
         if (isError(raw)) return emptyMap()

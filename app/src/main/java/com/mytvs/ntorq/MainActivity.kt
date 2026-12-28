@@ -60,6 +60,8 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
     private lateinit var navDist: TextView
     private lateinit var navInstr: TextView
     private lateinit var navMeta: TextView
+    private lateinit var engineTitle: TextView
+    private lateinit var engineLine: TextView
     private lateinit var navChip: TextView
     private lateinit var accessCard: View
     private lateinit var connectBtn: TextView
@@ -113,6 +115,8 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
         window.statusBarColor = bg
         window.navigationBarColor = bg
         NavBridge.init(this)
+        ObdLink.init(this)
+        ReminderNotifier.check(this)
         setContentView(buildUi())
         status("Turn the scooter on, then tap Connect.")
         NavBridge.gatt?.let {
@@ -338,6 +342,19 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
         nav.addView(navMeta, lp(4))
         col.addView(nav, lp(20))
 
+        // Engine (OBD adapter)
+        val eng = cardBox().apply {
+            isClickable = true
+            setOnClickListener { startActivity(Intent(this@MainActivity, EngineActivity::class.java)) }
+        }
+        eng.addView(label("Engine"))
+        engineTitle = text(18f, fg, true, "")
+        eng.addView(engineTitle, lp(6))
+        engineLine = text(13f, muted, false, "")
+        eng.addView(engineLine, lp(2))
+        eng.addView(text(13f, accent, true, "Open engine screen ›"), lp(10))
+        col.addView(eng, lp(20))
+
         // Maps access (only when missing)
         val access = cardBox().apply { background = rounded(Color.parseColor("#1F1A10"), 20, Color.parseColor("#4A3A17")) }
         access.addView(label("One-time setup").apply { setTextColor(amber) })
@@ -466,6 +483,32 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
         } else if (results.childCount == 0 && pickedPlace == null && searchBox.text.isEmpty()) {
             showRecents()
         }
+
+        // Engine card
+        val st = ObdLink.state
+        val v = ObdLink.values
+        when {
+            ObdLink.adapterAddress == null -> { engineTitle.text = "Add your OBD adapter"; engineLine.text = "Live engine data, fault codes, mileage and service log" }
+            st == ObdLink.State.LIVE -> {
+                engineTitle.text = when {
+                    ObdLink.mil -> "Check-engine light ON"
+                    (ObdLink.stored + ObdLink.pending).isNotEmpty() -> "Fault codes stored"
+                    else -> listOfNotNull(v[0x0C]?.let { "%,.0f rpm".format(it) }, v[0x5C]?.let { "%.0f °C oil".format(it) }).joinToString("  ·  ").ifBlank { "Live" }
+                }
+                engineTitle.setTextColor(if (ObdLink.mil) Color.parseColor("#FF6B6B") else fg)
+                engineLine.text = listOfNotNull(
+                    ObdLink.kmPerLitre?.let { "%.0f km/l now".format(it) },
+                    v[0x42]?.let { "battery %.1f V".format(it) },
+                    "trip %.1f km".format(ObdLink.trip.distanceKm),
+                ).joinToString("  ·  ")
+            }
+            else -> {
+                engineTitle.text = ObdLink.adapterName ?: "OBD adapter"; engineTitle.setTextColor(fg)
+                engineLine.text = ObdLink.state.label + if (ObdLink.detail.isNotBlank()) " · ${ObdLink.detail}" else ""
+            }
+        }
+        val dueCount = Garage.reminders.count { GarageMath.status(it, Garage.today(), Garage.lastOdoKm) != GarageMath.Due.OK }
+        if (dueCount > 0) engineLine.text = engineLine.text.toString() + "\n$dueCount reminder${if (dueCount > 1) "s" else ""} due"
 
         // Setup card
         val granted = NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
@@ -628,7 +671,10 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
             .show()
     }
 
+    @SuppressLint("MissingPermission")
     private fun runObdTest(d: BluetoothDevice) {
+        ObdLink.saveAdapter(d.address, d.name)
+        if (ObdLink.busy) { ObdLink.stop(); main.postDelayed({ runObdTest(d) }, 1500); return }
         ObdTest.onStatus = { status(it) }
         ObdTest.onDone = { summary ->
             if (!isFinishing) android.app.AlertDialog.Builder(this)
@@ -637,6 +683,7 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
                 .setPositiveButton("OK", null)
                 .setNeutralButton("Export log") { _, _ -> onExportClicked() }
                 .show()
+            if (gatt != null) ObdLink.start(this)
         }
         ObdTest.start(d)
         toast("OBD test running — keep the engine on, about 1–2 minutes")
@@ -685,6 +732,7 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
             gatt?.disconnect()
             gatt = null
             NavBridge.gatt = null
+            ObdLink.stop()
             if (!RouteNav.active) RideService.stop(this)
             status("Disconnected.")
             refresh()
@@ -742,6 +790,7 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
         gatt = NtorqGatt(applicationContext, this).also { it.connect(dev) }
         NavBridge.gatt = gatt
         RideService.start(this)
+        ObdLink.start(this)          // engine data on every ride, if an adapter was chosen
         refresh()
     }
 

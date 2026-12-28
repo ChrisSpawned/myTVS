@@ -123,6 +123,47 @@ object ObdProtocol {
         return "PID %02X %s = %s %s  [%s]".format(pid, info.name, shown, info.unit, hex).trimEnd()
     }
 
+    /** Data length of each mode-01 PID we poll (needed to split multi-PID answers). */
+    val PID_LEN: Map<Int, Int> = mapOf(
+        0x01 to 4, 0x04 to 1, 0x05 to 1, 0x06 to 1, 0x07 to 1, 0x0B to 1, 0x0C to 2, 0x0D to 1, 0x0E to 1,
+        0x0F to 1, 0x10 to 2, 0x11 to 1, 0x14 to 2, 0x1C to 1, 0x1F to 2, 0x21 to 2, 0x2F to 1, 0x30 to 1,
+        0x31 to 2, 0x33 to 1, 0x42 to 2, 0x43 to 2, 0x44 to 2, 0x45 to 1, 0x46 to 1, 0x49 to 1, 0x4D to 2,
+        0x4E to 2, 0x51 to 1, 0x5C to 1, 0x5D to 2, 0x5E to 2,
+    )
+
+    /** Answer to a multi-PID request like 010C0D11 → PID → data bytes. */
+    fun multiPid(raw: String, asked: List<Int>): Map<Int, List<Int>> {
+        if (isError(raw)) return emptyMap()
+        val b = bytes(raw)
+        val out = LinkedHashMap<Int, List<Int>>()
+        var i = b.indexOf(0x41)
+        if (i < 0) return out
+        i++
+        while (i < b.size) {
+            if (b[i] == 0x41) { i++; continue }               // a second ECU / frame repeating the mode byte
+            val pid = b[i]
+            val len = PID_LEN[pid] ?: break
+            if (pid !in asked) break
+            if (i + 1 + len > b.size) break
+            out[pid] = b.subList(i + 1, i + 1 + len)
+            i += 1 + len
+        }
+        return out
+    }
+
+    /** 0101 → (monitor name, complete?) for the monitors this engine supports (petrol layout). */
+    fun readiness(d: List<Int>?): List<Pair<String, Boolean>> {
+        if (d == null || d.size < 4) return emptyList()
+        val out = ArrayList<Pair<String, Boolean>>()
+        val b = d[1]; val c = d[2]; val dd = d[3]
+        listOf("Misfire", "Fuel system", "Components").forEachIndexed { i, n ->
+            if (b shr i and 1 == 1) out.add(n to (b shr (i + 4) and 1 == 0))
+        }
+        listOf("Catalyst", "Heated catalyst", "Evaporative system", "Secondary air", "A/C", "O2 sensor", "O2 sensor heater", "EGR")
+            .forEachIndexed { i, n -> if (c shr i and 1 == 1) out.add(n to (dd shr i and 1 == 0)) }
+        return out
+    }
+
     /** 0101: MIL on?, number of stored codes. */
     fun milStatus(data: List<Int>?): Pair<Boolean, Int>? =
         data?.getOrNull(0)?.let { (it and 0x80 != 0) to (it and 0x7F) }

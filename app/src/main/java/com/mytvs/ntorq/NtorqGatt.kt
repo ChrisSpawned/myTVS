@@ -505,7 +505,11 @@ class NtorqGatt(
         if (frame != null) {
             isLive = true
             // Road speed (frame 0x10 byte 0) drives the distance-to-turn countdown.
-            if (frame.id == 0x10) speedKmh = frame.u(0)
+            if (frame.id == 0x10) {
+                speedKmh = frame.u(0)
+                // Odometer in whole km (frame 0x10 bytes 2–3; matched rides over 6 weeks).
+                Garage.onOdometer((frame.u(2) shl 8) or frame.u(3))
+            }
             // Frame 0x29 carries the cluster's Wi-Fi password (used by TVS's map mirroring).
             if (frame.id == 0x29) lastFrame29 = frame.payload
             main.post { listener?.onFrame(frame, hex) }

@@ -74,6 +74,11 @@
             </intent-filter>
         </service>
 
+        <activity
+            android:name=".EngineActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".RideService"
             android:exported="false"

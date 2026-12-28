@@ -379,7 +379,7 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
         devBox.addView(devRow("Export log" to ::onExportClicked, "Google API key" to {
             keyBox.setText(GoogleApi.apiKey); keyCard.visibility = View.VISIBLE
         }), lp(8))
-        devBox.addView(devRow("Live map test" to { toggleMirrorTest() }), lp(8))
+        devBox.addView(devRow("Live map test" to { toggleMirrorTest() }, "OBD test" to { startObdTest() }), lp(8))
         col.addView(devBox)
 
         return ScrollView(this).apply {
@@ -604,6 +604,42 @@ class MainActivity : AppCompatActivity(), NtorqGatt.Listener {
         if (GoogleApi.apiKey.isBlank()) toast("No Google API key: using Google Maps' own distances")
         if (gatt == null) toast("Tip: connect to the scooter to see turns on the cluster")
         refresh()
+    }
+
+    // ---------------------------------------------------------------- OBD test
+
+    @SuppressLint("MissingPermission")
+    private fun startObdTest() {
+        if (ObdTest.running) { ObdTest.stop(); toast("OBD test stopped"); return }
+        if (Build.VERSION.SDK_INT >= 31 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            toast("Allow Bluetooth access first (tap Connect once)"); return
+        }
+        val bonded = try { adapter?.bondedDevices?.toList() ?: emptyList() } catch (_: Exception) { emptyList() }
+        // Classic (or dual-mode) devices, OBD-looking names first; the scooter itself left out.
+        val list = bonded.filter { it.type != BluetoothDevice.DEVICE_TYPE_LE && !(it.name ?: "").startsWith("TVS") }
+            .sortedByDescending { (it.name ?: "").contains("OBD", true) || (it.name ?: "").contains("ELM", true) || (it.name ?: "").contains("V-LINK", true) }
+        if (list.isEmpty()) { toast("Pair the OBD adapter in Android Bluetooth settings first (PIN 1234)"); return }
+        val names = list.map { "${it.name ?: "Unknown"}  (${it.address})" }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Choose the OBD adapter")
+            .setItems(names) { _, i -> runObdTest(list[i]) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun runObdTest(d: BluetoothDevice) {
+        ObdTest.onStatus = { status(it) }
+        ObdTest.onDone = { summary ->
+            if (!isFinishing) android.app.AlertDialog.Builder(this)
+                .setTitle("OBD test result")
+                .setMessage(summary.ifBlank { "No result — see the log" })
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Export log") { _, _ -> onExportClicked() }
+                .show()
+        }
+        ObdTest.start(d)
+        toast("OBD test running — keep the engine on, about 1–2 minutes")
     }
 
     // ---------------------------------------------------------------- live map experiment

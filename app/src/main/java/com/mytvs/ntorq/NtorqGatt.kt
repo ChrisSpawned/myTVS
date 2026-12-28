@@ -376,7 +376,6 @@ class NtorqGatt(
         FrameLog.add("BLE", "session start (key ${if (txXorKey >= 0) "0x%02X".format(txXorKey) else "raw"}): rider name + 2 s heartbeat")
         writeRaw("rider-name 5B52", customTextFrame(riderName, 0x52))
         main.postDelayed(heartbeat, 50)
-        if (NavBridge.isActive) main.postDelayed({ navStart() }, 1500)
         status("Connected — phone session running (heartbeat every 2 s). Watch the cluster for a phone/battery/signal icon.")
     }
 
@@ -468,7 +467,7 @@ class NtorqGatt(
         }, 400)
     }
 
-    // ---- Live navigation API (used by NavBridge) -------------------------
+    // ---- Cluster nav screen (used only by the Live map test) ------------
     /** Switch the cluster to its nav screen (assist-on pair twice, ~2.1 s apart, like the app). */
     fun navStart() {
         txXorKey = 0xEA
@@ -508,7 +507,7 @@ class NtorqGatt(
             if (frame.id == 0x10) {
                 speedKmh = frame.u(0)
                 // Odometer in whole km (frame 0x10 bytes 2–3; matched rides over 6 weeks).
-                Garage.onOdometer((frame.u(2) shl 8) or frame.u(3))
+                History.onOdometer((frame.u(2) shl 8) or frame.u(3))
             }
             // Frame 0x29 carries the cluster's Wi-Fi password (used by TVS's map mirroring).
             if (frame.id == 0x29) lastFrame29 = frame.payload

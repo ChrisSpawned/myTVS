@@ -55,12 +55,16 @@ object ObdLink {
     @Volatile var ecuName: String? = null; private set
     @Volatile var supported: Set<Int> = emptySet(); private set
 
-    // ---- mileage
+    // ---- mileage + automatic trip recording
     @Volatile var litresPerHour = 0.0; private set
     @Volatile var kmPerLitre: Double? = null; private set
-    val trip = FuelAccumulator()
+    @Volatile var current: TripBuilder? = null; private set
+    private var restVolt: Double? = null
     private var lastSampleAt = 0L
     private var smoothLph = 0.0
+    val tripKm: Double get() = current?.km ?: 0.0
+    val tripLitres: Double get() = current?.rawLitres ?: 0.0
+    val tripKmPerLitre: Double? get() = current?.let { if (it.km < 0.5 || it.rawLitres < 0.01) null else it.km / it.rawLitres }
 
     // ---- history for graphs (≈ last 2 minutes)
     class Series(val cap: Int = 240) {
@@ -76,7 +80,7 @@ object ObdLink {
     fun init(ctx: Context) {
         if (::app.isInitialized) return
         app = ctx.applicationContext
-        Garage.init(app)
+        History.init(app)
     }
 
     val adapterAddress: String? get() = if (::app.isInitialized)
@@ -115,7 +119,7 @@ object ObdLink {
     fun stop() {
         wanted = false
         try { sock?.close() } catch (_: Exception) {}
-        saveTrip()
+        finishTrip()
         set(State.OFF)
     }
 
@@ -136,7 +140,7 @@ object ObdLink {
                 set(State.RETRYING, if (fails > 2) "Plugged in and ignition on?" else "")
             } finally {
                 closeQuietly()
-                saveTrip()
+                finishTrip()
             }
             // Back off: quick retries first, then every 20 s (the adapter is powered by the scooter).
             sleep(if (fails < 3) 4000L else 20000L)
@@ -266,6 +270,7 @@ object ObdLink {
             val s = cmd("03", 4000); stored = if (ObdProtocol.isError(s)) emptyList() else ObdProtocol.dtcs(s, 3)
             val p = cmd("07", 4000); pending = if (ObdProtocol.isError(p)) emptyList() else ObdProtocol.dtcs(p, 7)
             lastScanAt = System.currentTimeMillis()
+            if (stored.isNotEmpty() || pending.isNotEmpty()) History.onCodes(stored, pending)
             if (stored.isNotEmpty() || pending.isNotEmpty()) log("fault codes: stored $stored pending $pending")
         }
     }
@@ -275,26 +280,35 @@ object ObdLink {
         updatedAt = now
         val rpm = values[0x0C] ?: 0.0
         val speed = values[0x0D] ?: 0.0
+        val volt = values[0x42]
         val raw = FuelModel.rawLitresPerHour(values[0x0B] ?: 0.0, values[0x0F] ?: 25.0, rpm, values[0x06] ?: 0.0)
         smoothLph = if (smoothLph == 0.0) raw else smoothLph * 0.7 + raw * 0.3
-        litresPerHour = smoothLph * Garage.calibration
+        litresPerHour = smoothLph
         kmPerLitre = FuelModel.kmPerLitre(speed, litresPerHour)
-        if (lastSampleAt > 0) {
-            val dt = (now - lastSampleAt) / 1000.0
-            trip.add(dt, speed, raw)
-            Garage.sinceFill.add(dt, speed, raw)
-        }
+        val dt = if (lastSampleAt > 0) (now - lastSampleAt) / 1000.0 else 0.0
         lastSampleAt = now
+
+        // Automatic trips: start when the engine runs, end after 90 s with the engine off.
+        var t = current
+        if (t == null && rpm < 300 && volt != null) restVolt = volt          // battery before starting
+        if (t == null && rpm >= 300) {
+            t = TripBuilder(now, History.odoKm, restVolt); current = t; restVolt = null
+            FrameLog.add("TRIP", "started")
+        }
+        t?.add(now, dt, speed, rpm, raw, values[0x5C], volt)
+        if (t != null && rpm < 300 && now - t.lastEngineOnMs > 90_000) finishTrip()
+
         rpmHist.add(rpm.toFloat()); speedHist.add(speed.toFloat())
         throttleHist.add((values[0x11] ?: 0.0).toFloat()); kmplHist.add((kmPerLitre ?: 0.0).toFloat())
-        if (now / 1000 % 30 == 0L) saveTrip()
     }
 
-    private fun saveTrip() { try { Garage.save() } catch (_: Exception) {} }
+    @Synchronized
+    private fun finishTrip() {
+        val t = current ?: return
+        current = null
+        if (t.meaningful()) History.addTrip(t.build(System.currentTimeMillis(), History.odoKm))
+    }
 
-    fun resetTrip() { trip.reset() }
-
-    /** Re-read fault codes now (from the Health tab). */
     @Volatile private var rescan = false
     fun rescanSoon() { rescan = true }
 

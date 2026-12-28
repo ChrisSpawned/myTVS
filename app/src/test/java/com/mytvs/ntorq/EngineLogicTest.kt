@@ -24,51 +24,44 @@ class EngineLogicTest {
         assertEquals(0.0, FuelModel.rawLitresPerHour(101.0, 30.0, 0.0), 0.0)
     }
 
-    @Test fun calibration() {
-        assertEquals(1.2, FuelModel.recalibrate(1.0, 0, 6.0, 5.0, 0.95)!!, 1e-9)
-        assertEquals(0.6 * 1.2 + 0.4 * 1.0, FuelModel.recalibrate(1.2, 1, 5.0, 5.0, 0.9)!!, 1e-9)
-        assertNull(FuelModel.recalibrate(1.0, 0, 6.0, 5.0, 0.5))      // adapter missed half the riding
-        assertNull(FuelModel.recalibrate(1.0, 0, 0.5, 5.0, 1.0))      // tiny top-up
+    @Test fun tripRecording() {
+        val t = TripBuilder(0, 5600, restingVolt = 12.7)
+        var now = 0L
+        repeat(600) { now += 1000; t.add(now, 1.0, 36.0, 4000.0, 1.2, 70.0 + it / 60.0, 13.9) }   // 10 min at 36 km/h
+        repeat(60) { now += 1000; t.add(now, 1.0, 0.0, 1700.0, 0.26, 80.0, 13.8) }               // 1 min idle
+        val trip = t.build(now, 5606)
+        assertEquals(6.0, trip.km, 1e-6)
+        assertEquals(0.2 + 0.26 / 60, trip.rawLitres, 1e-6)
+        assertEquals(600.0, trip.movingS, 1e-9); assertEquals(60.0, trip.idleS, 1e-9)
+        assertEquals(36.0, trip.avgMovingKmh()!!, 1e-6)
+        assertEquals(12.7, trip.restingVolt!!, 1e-9)
+        assertEquals(13.8, trip.minRunVolt!!, 1e-9)
+        assertEquals(80.0, trip.maxOilC!!, 1e-9)
+        assertTrue(t.meaningful())
+        assertTrue(trip.kmPerLitre()!! in 28.0..30.0)
     }
 
-    @Test fun accumulator() {
-        val a = FuelAccumulator()
-        repeat(3600) { a.add(1.0, 36.0, 1.0) }                          // 1 h at 36 km/h, 1 L/h
-        assertEquals(36.0, a.distanceKm, 1e-6)
-        assertEquals(1.0, a.rawLitres, 1e-6)
-        assertEquals(36.0, a.avgKmPerLitre(1.0)!!, 1e-6)
-        a.add(30.0, 36.0, 1.0)                                          // reconnect gap ignored
-        assertEquals(36.0, a.distanceKm, 1e-6)
+    @Test fun tripIgnoresGapsAndShortStops() {
+        val t = TripBuilder(0, null)
+        t.add(1000, 30.0, 50.0, 5000.0, 2.0, null, null)    // 30 s gap (adapter dropped) not counted
+        assertEquals(0.0, t.km, 1e-9)
+        t.add(2000, 1.0, 0.0, 1700.0, 0.26, null, 12.6)      // engine running: not a resting voltage
+        assertNull(t.build(2000, null).restingVolt)
+        assertTrue(!t.meaningful())
     }
 
-    @Test fun reminderStatus() {
-        val r = Reminder(1, "Oil", 100, 6000, 6, 3000)
-        assertEquals(GarageMath.Due.OK, GarageMath.status(r, 80, 5000))
-        assertEquals(GarageMath.Due.SOON, GarageMath.status(r, 95, 5000))
-        assertEquals(GarageMath.Due.SOON, GarageMath.status(r, 80, 5850))
-        assertEquals(GarageMath.Due.OVERDUE, GarageMath.status(r, 101, 5000))
-        assertEquals(GarageMath.Due.OVERDUE, GarageMath.status(r, 80, 6001))
-        assertEquals(GarageMath.Due.OK, GarageMath.status(Reminder(2, "PUC", null, null, 12, null), 80, null))
-    }
-
-    @Test fun reminderNext() {
-        val n = GarageMath.next(Reminder(1, "Oil", 100, 6000, 6, 3000), 120, 5600)!!
-        assertEquals(120 + 183L, n.dueEpochDay)
-        assertEquals(8600, n.dueKm)
-        assertNull(GarageMath.next(Reminder(3, "One-off", 100, null, null, null), 120, 5600))
-    }
-
-    @Test fun realMileageFromFillUps() {
-        val f = listOf(
-            FillUp(1, 1, 5.0, 500.0, 1000, true),
-            FillUp(2, 5, 2.0, 200.0, 1100, false),
-            FillUp(3, 9, 4.0, 400.0, 1240, true),     // 240 km on 6 L → 40 km/l
-            FillUp(4, 12, 3.0, 300.0, 1360, true),    // 120 km on 3 L → 40 km/l
-        )
-        val m = GarageMath.fillUpMileage(f)
-        assertEquals(2, m.size)
-        assertEquals(40.0, m[0], 1e-9)
-        assertEquals(40.0, m[1], 1e-9)
+    @Test fun historySummaryAndBattery() {
+        fun trip(km: Double, l: Double, rest: Double?, lo: Double, hi: Double) =
+            Trip(0, 3_600_000, km, l, 3000.0, 600.0, 80.0, 7000.0, 95.0, rest, lo, hi, null, null)
+        val s = HistoryMath.summary(listOf(trip(20.0, 0.5, 12.7, 13.6, 14.2), trip(10.0, 0.25, 12.5, 13.5, 14.4)))
+        assertEquals(2, s.trips); assertEquals(30.0, s.km, 1e-9); assertEquals(2.0, s.hours, 1e-9)
+        assertEquals(40.0, s.kmPerLitre!!, 1e-9)
+        assertEquals(12.5, s.minResting!!, 1e-9)
+        assertTrue(HistoryMath.batteryNote(s)!!.startsWith("Battery healthy"))
+        val weak = HistoryMath.summary(listOf(trip(1.0, 0.03, 11.8, 13.0, 15.4)))
+        val note = HistoryMath.batteryNote(weak)!!
+        assertTrue(note.contains("weak")); assertTrue(note.contains("regulator"))
+        assertNull(HistoryMath.batteryNote(HistoryMath.summary(emptyList())))
     }
 
     @Test fun multiPidSingleAndMultiFrame() {

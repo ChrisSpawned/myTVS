@@ -1,7 +1,6 @@
 package com.mytvs.ntorq
 
 import android.app.AlertDialog
-import android.app.DatePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -16,22 +15,18 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Engine screen: live dashboard, check-engine health, fuel & service log. */
+/** Engine screen: live dashboard, check-engine health, automatic history + report. */
 class EngineActivity : AppCompatActivity() {
     private val bg = Color.parseColor("#0B0F14")
     private val card = Color.parseColor("#151B23")
@@ -99,7 +94,7 @@ class EngineActivity : AppCompatActivity() {
         col.addView(head)
 
         val tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; background = rounded(card, 14, stroke); setPadding(dp(4), dp(4), dp(4), dp(4)) }
-        listOf("Dashboard", "Health", "Log").forEachIndexed { i, n ->
+        listOf("Dashboard", "Health", "History").forEachIndexed { i, n ->
             val t = text(14f, fg, true, n).apply {
                 gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(10)); isClickable = true
                 setOnClickListener { tab = i; build() }
@@ -127,7 +122,7 @@ class EngineActivity : AppCompatActivity() {
         ObdLink.onUpdate = null
         main.removeCallbacks(ticker)
         // Keep the link only while riding (scooter connected); otherwise free the adapter.
-        if (NavBridge.gatt == null) ObdLink.stop()
+        if (Scooter.gatt == null) ObdLink.stop()
     }
 
     private val ticker = object : Runnable { override fun run() { refresh(); main.postDelayed(this, 1000) } }
@@ -163,17 +158,14 @@ class EngineActivity : AppCompatActivity() {
         }
         kmplSub?.text = when {
             st != ObdLink.State.LIVE -> "km/l · waiting for engine data"
-            k != null -> "km/l now · " + calNote()
-            else -> "litres/hour (standing) · " + calNote()
+            k != null -> "km/l now (estimate)"
+            else -> "litres/hour while standing (estimate)"
         }
-        val t = ObdLink.trip
-        tripView?.text = "Trip  %.1f km · %.2f L · %s".format(t.distanceKm, t.rawLitres * Garage.calibration,
-            t.avgKmPerLitre(Garage.calibration)?.let { "%.0f km/l avg".format(it) } ?: "— km/l avg")
+        tripView?.text = if (ObdLink.current == null) "This ride starts when the engine runs" else
+            "This ride  %.1f km · %.2f L · %s".format(ObdLink.tripKm, ObdLink.tripLitres,
+                ObdLink.tripKmPerLitre?.let { "%.0f km/l avg".format(it) } ?: "— km/l avg")
         sparks.forEach { it.invalidate() }
     }
-
-    private fun calNote() = if (Garage.calibrationSamples == 0) "estimate, not yet calibrated" else
-        "calibrated from ${Garage.calibrationSamples} fill-up${if (Garage.calibrationSamples > 1) "s" else ""}"
 
     // ------------------------------------------------------------ dashboard
 
@@ -189,8 +181,6 @@ class EngineActivity : AppCompatActivity() {
         m.addView(kmplSub)
         tripView = text(14f, fg, false, "")
         m.addView(tripView, lp(10))
-        m.addView(row(button("Reset trip", field, fg) { ObdLink.resetTrip(); refresh() },
-            button("Log fill-up", accent, bg) { fillUpDialog() }), lp(12))
         body.addView(m)
 
         val tiles = listOf(
@@ -226,8 +216,8 @@ class EngineActivity : AppCompatActivity() {
             }
         body.addView(g, lp(14))
         body.addView(text(12f, muted, false,
-            "Mileage is estimated from intake pressure, air temperature and RPM (the engine computer has no fuel-flow sensor). " +
-                "Log full-tank fill-ups and it calibrates itself to your scooter."), lp(12))
+            "Mileage is estimated from intake pressure, air temperature and RPM, because the engine computer has no " +
+                "fuel-flow sensor — expect it within roughly 15–20 % of the real figure. Rides are recorded automatically."), lp(12))
     }
 
     private fun adapterCard() {
@@ -309,135 +299,53 @@ class EngineActivity : AppCompatActivity() {
             "a fixed fault clears itself, or the service centre can clear it."), lp(12))
     }
 
-    // ------------------------------------------------------------ log
-
-    private fun money(v: Double) = "₹" + String.format(Locale("en", "IN"), "%,.0f", v)
-    private fun dayStr(d: Long) = SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(d * 86_400_000L))
+    // ------------------------------------------------------------ history
 
     private fun buildLog() {
-        val today = Garage.today()
-        val s = cardBox()
-        s.addView(label("Real mileage (from full-tank fill-ups)"))
-        val mm = GarageMath.fillUpMileage(Garage.fills)
-        s.addView(text(30f, accent, true, mm.lastOrNull()?.let { "%.1f km/l".format(it) } ?: "—"), lp(4))
-        s.addView(text(13f, muted, false, if (mm.isEmpty()) "Fill to full twice (with the odometer) to measure it."
-            else "last tank · average of ${mm.size}: %.1f km/l".format(mm.average())), lp(2))
-        val month = today - 30
-        val fuel30 = Garage.fills.filter { it.epochDay >= month }.sumOf { it.amount }
-        val other30 = Garage.expenses.filter { it.epochDay >= month }.sumOf { it.amount }
-        s.addView(text(14f, fg, false, "Last 30 days  ·  fuel ${money(fuel30)}  ·  other ${money(other30)}"), lp(10))
-        Garage.lastOdoKm?.let { s.addView(text(13f, muted, false, "Odometer %,d km (from the cluster)".format(it)), lp(4)) }
-        s.addView(row(button("+ Fill-up", accent, bg) { fillUpDialog() }, button("+ Expense", field, fg) { expenseDialog() }), lp(12))
-        body.addView(s)
-
+        val df = SimpleDateFormat("d MMM", Locale.getDefault())
+        val tf = SimpleDateFormat("d MMM, h:mm a", Locale.getDefault())
         val r = cardBox()
-        r.addView(label("Reminders"))
-        Garage.reminders.sortedBy { it.dueEpochDay ?: Long.MAX_VALUE }.forEach { rem ->
-            val st = GarageMath.status(rem, today, Garage.lastOdoKm)
-            val due = listOfNotNull(rem.dueEpochDay?.let { dayStr(it) }, rem.dueKm?.let { "%,d km".format(it) }).joinToString(" or ")
-            val v = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(0, dp(10), 0, dp(4)); isClickable = true
-                setOnClickListener { reminderDialog(rem) }
-            }
-            v.addView(text(15f, fg, true, rem.name))
-            v.addView(text(13f, when (st) { GarageMath.Due.OVERDUE -> red; GarageMath.Due.SOON -> amber; else -> muted }, false,
-                when { due.isEmpty() -> "Tap to set a due date"; st == GarageMath.Due.OVERDUE -> "Overdue · $due"; st == GarageMath.Due.SOON -> "Due soon · $due"; else -> "Due $due" }))
-            r.addView(v)
+        r.addView(label("Report"))
+        r.addView(text(14f, fg, false, "A PDF with the vehicle details, engine health, fault-code history, riding summary, battery check and recent trips — ready to share with a mechanic or keep."), lp(6))
+        r.addView(button("Generate report", accent, bg) {
+            try { startActivity(Report.build(this)) } catch (e: Exception) { toast("Couldn't make the report: ${e.message}") }
+        }, lp(12))
+        body.addView(r)
+
+        val all = History.trips
+        val s = HistoryMath.summary(all)
+        val c = cardBox()
+        c.addView(label("Recorded automatically"))
+        if (all.isEmpty()) c.addView(text(14f, muted, false, "Nothing yet. Rides are recorded whenever the OBD adapter is connected and the engine runs."), lp(6))
+        else {
+            c.addView(text(22f, fg, true, "%,.0f km · %d rides".format(s.km, s.trips)), lp(4))
+            c.addView(text(13f, muted, false, "since ${df.format(Date(all.first().startMs))} · %.1f h riding".format(s.hours)), lp(2))
+            s.kmPerLitre?.let { c.addView(text(14f, fg, false, "Estimated mileage  %.0f km/l".format(it)), lp(10)) }
+            c.addView(text(14f, fg, false, "Top speed  %.0f km/h".format(s.maxSpeed) + (s.maxOil?.let { "   ·   hottest oil  %.0f °C".format(it) } ?: "")), lp(4))
+            HistoryMath.batteryNote(s)?.let { c.addView(text(14f, fg, false, it), lp(4)) }
         }
-        r.addView(button("+ Reminder", field, fg) { reminderDialog(null) }, lp(10))
-        body.addView(r, lp(12))
+        History.odoKm?.let { c.addView(text(13f, muted, false, "Odometer %,d km (from the cluster)".format(it)), lp(10)) }
+        body.addView(c, lp(12))
 
-        val h = cardBox()
-        h.addView(label("History"))
-        val items = Garage.fills.map { Triple(it.id, it.epochDay, "⛽  %.2f L · %s%s%s".format(it.litres, money(it.amount),
-            it.odoKm?.let { o -> " · %,d km".format(o) } ?: "", if (it.full) " · full" else "")) } +
-            Garage.expenses.map { Triple(it.id, it.epochDay, "🔧  ${it.kind} · ${money(it.amount)}" + (it.odoKm?.let { o -> " · %,d km".format(o) } ?: "") +
-                (if (it.note.isNotBlank()) " · ${it.note}" else "")) }
-        if (items.isEmpty()) h.addView(text(13f, muted, false, "Nothing logged yet."), lp(6))
-        items.sortedByDescending { it.first }.take(40).forEach { (id, day, line) ->
-            h.addView(text(14f, fg, false, "${dayStr(day)}\n$line").apply {
-                setPadding(0, dp(8), 0, dp(4))
-                setOnLongClickListener {
-                    AlertDialog.Builder(this@EngineActivity).setMessage("Delete this entry?")
-                        .setPositiveButton("Delete") { _, _ -> Garage.deleteFill(id); Garage.deleteExpense(id); build() }
-                        .setNegativeButton("Cancel", null).show(); true
-                }
-            })
+        val f = cardBox()
+        f.addView(label("Fault codes seen"))
+        if (History.faults.isEmpty()) f.addView(text(14f, muted, false, "None recorded."), lp(6))
+        History.faults.sortedByDescending { it.lastMs }.forEach {
+            f.addView(text(14f, fg, true, "${it.code} — ${DtcInfo.explain(it.code).title}"), lp(8))
+            f.addView(text(12f, muted, false, "first ${df.format(Date(it.firstMs))} · last ${df.format(Date(it.lastMs))}" + if (it.pending) " · pending only" else ""))
         }
-        if (items.isNotEmpty()) h.addView(text(12f, muted, false, "Long-press an entry to delete it."), lp(8))
-        body.addView(h, lp(12))
-    }
+        body.addView(f, lp(12))
 
-    private fun input(hint: String, number: Boolean = true, value: String = "") = EditText(this).apply {
-        this.hint = hint; setText(value); setTextColor(fg); setHintTextColor(muted); textSize = 16f
-        inputType = if (number) InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL else InputType.TYPE_CLASS_TEXT
-        background = rounded(field, 12); setPadding(dp(14), dp(12), dp(14), dp(12))
-    }
-
-    private fun form(vararg v: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), 0)
-        v.forEach { addView(it, lp(10)) }
-    }
-
-    private fun fillUpDialog() {
-        val litres = input("Litres")
-        val amount = input("Amount (₹)")
-        val odo = input("Odometer (km)", value = Garage.lastOdoKm?.toString() ?: "")
-        val full = CheckBox(this).apply { text = "Filled to full (needed for mileage)"; isChecked = true; setTextColor(fg) }
-        AlertDialog.Builder(this).setTitle("Fuel fill-up").setView(form(litres, amount, odo, full))
-            .setPositiveButton("Save") { _, _ ->
-                val l = litres.text.toString().toDoubleOrNull()
-                if (l == null || l <= 0) { toast("Enter the litres"); return@setPositiveButton }
-                toast(Garage.addFill(l, amount.text.toString().toDoubleOrNull() ?: 0.0, odo.text.toString().toIntOrNull(), full.isChecked))
-                build()
-            }.setNegativeButton("Cancel", null).show()
-    }
-
-    private fun expenseDialog() {
-        val kinds = arrayOf("Service", "Repair", "Parts", "Tyres", "Insurance", "PUC", "Toll / parking", "Wash", "Other")
-        AlertDialog.Builder(this).setTitle("What was it?").setItems(kinds) { _, k ->
-            val amount = input("Amount (₹)")
-            val odo = input("Odometer (km)", value = Garage.lastOdoKm?.toString() ?: "")
-            val note = input("Note (optional)", number = false)
-            AlertDialog.Builder(this).setTitle(kinds[k]).setView(form(amount, odo, note))
-                .setPositiveButton("Save") { _, _ ->
-                    Garage.addExpense(kinds[k], amount.text.toString().toDoubleOrNull() ?: 0.0, odo.text.toString().toIntOrNull(), note.text.toString().trim())
-                    toast("Saved"); build()
-                }.setNegativeButton("Cancel", null).show()
-        }.show()
-    }
-
-    private fun reminderDialog(existing: Reminder?) {
-        val name = input("Name", number = false, value = existing?.name ?: "")
-        var day: Long? = existing?.dueEpochDay
-        val dateBtn = button(day?.let { "Due " + dayStr(it) } ?: "Set due date", field, fg) {}
-        dateBtn.setOnClickListener {
-            val c = Calendar.getInstance().apply { day?.let { timeInMillis = it * 86_400_000L } }
-            DatePickerDialog(this, { _, y, m, d ->
-                val cal = Calendar.getInstance().apply { clear(); set(y, m, d, 12, 0) }
-                val ms = cal.timeInMillis
-                day = (ms + java.util.TimeZone.getDefault().getOffset(ms)) / 86_400_000L
-                dateBtn.text = "Due " + dayStr(day!!)
-            }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+        val t = cardBox()
+        t.addView(label("Recent rides"))
+        if (all.isEmpty()) t.addView(text(14f, muted, false, "—"), lp(6))
+        all.takeLast(30).reversed().forEach { x ->
+            t.addView(text(14f, fg, true, tf.format(Date(x.startMs))), lp(10))
+            t.addView(text(13f, muted, false, listOfNotNull("%.1f km".format(x.km), "%.0f min".format(x.durationS / 60),
+                x.avgMovingKmh()?.let { "%.0f km/h avg".format(it) }, x.kmPerLitre()?.let { "%.0f km/l est.".format(it) },
+                x.maxOilC?.let { "oil %.0f °C".format(it) }).joinToString(" · ")))
         }
-        val km = input("…or at odometer (km)", value = existing?.dueKm?.toString() ?: "")
-        val everyM = input("Repeat every N months (optional)", value = existing?.everyMonths?.toString() ?: "")
-        val everyKm = input("Repeat every N km (optional)", value = existing?.everyKm?.toString() ?: "")
-        val del = text(14f, red, true, "Delete reminder").apply { setPadding(0, dp(6), 0, dp(6)); visibility = if (existing != null) View.VISIBLE else View.GONE }
-        val b = AlertDialog.Builder(this).setTitle(existing?.name ?: "New reminder").setView(form(name, dateBtn, km, everyM, everyKm, del))
-            .setPositiveButton("Save") { _, _ ->
-                val n = name.text.toString().trim().ifEmpty { "Reminder" }
-                Garage.upsertReminder(Reminder(existing?.id ?: System.currentTimeMillis(), n, day, km.text.toString().toIntOrNull(),
-                    everyM.text.toString().toIntOrNull()?.takeIf { it > 0 }, everyKm.text.toString().toIntOrNull()?.takeIf { it > 0 }))
-                build()
-            }.setNegativeButton("Cancel", null)
-        if (existing != null) b.setNeutralButton("Done ✓") { _, _ -> Garage.markDone(existing); toast("Marked done — next one scheduled if it repeats"); build() }
-        val dlg = b.show()
-        if (existing != null) del.setOnClickListener {
-            AlertDialog.Builder(this).setMessage("Delete “${existing.name}”?")
-                .setPositiveButton("Delete") { _, _ -> Garage.deleteReminder(existing.id); dlg.dismiss(); build() }
-                .setNegativeButton("Cancel", null).show()
-        }
+        body.addView(t, lp(12))
     }
 }
 
